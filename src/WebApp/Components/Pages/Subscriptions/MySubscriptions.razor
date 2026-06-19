@@ -1,0 +1,164 @@
+@page "/subscriptions/mine"
+@attribute [Authorize]
+@attribute [StreamRendering]
+@inject SubscriptionsService SubscriptionsService
+
+<PageTitle>My subscriptions | AdventureWorks</PageTitle>
+<SectionContent SectionName="page-header-title">My subscriptions</SectionContent>
+
+<div class="my-subscriptions">
+    @if (!string.IsNullOrEmpty(message))
+    {
+        <p class="subscribe-message">@message</p>
+    }
+
+    @if (subscriptions is null)
+    {
+        <p>Loading...</p>
+    }
+    else if (subscriptions.Length == 0)
+    {
+        <p>You have no subscriptions yet. <a href="subscriptions/plans">Browse plans</a>.</p>
+    }
+    else
+    {
+        @foreach (var sub in subscriptions)
+        {
+            <div class="subscription-card">
+                <h2>@sub.ProductName <span class="state state-@sub.State">@sub.State</span></h2>
+                <p>Subscription #@sub.Id · plan <code>@sub.ProductHandle</code></p>
+                @if (sub.CurrentPeriodEndsAt is { } ends)
+                {
+                    <p>Current period ends: @ends.ToString("yyyy-MM-dd")</p>
+                }
+
+                <div class="subscription-actions">
+                    @* UC4 — lifecycle *@
+                    @foreach (var (label, action, eop) in LifecycleButtons)
+                    {
+                        <form method="post" @formname="@($"life-{action}-{eop}-{sub.Id}")" @onsubmit="@(() => DoLifecycle(sub.Id, action, eop))" data-enhance>
+                            <AntiforgeryToken />
+                            <button type="submit" class="btn btn-secondary">@label</button>
+                        </form>
+                    }
+                </div>
+
+                @* UC3 — plan change *@
+                <div class="plan-change">
+                    <form method="post" @formname="@($"preview-{sub.Id}")" @onsubmit="@(() => Preview(sub))" data-enhance>
+                        <AntiforgeryToken />
+                        <input type="hidden" name="Form.SubscriptionId" value="@sub.Id" />
+                        <label>Change to
+                            <select name="Form.Target">
+                                <option value="@OtherPlan(sub.ProductHandle)">@OtherPlan(sub.ProductHandle)</option>
+                            </select>
+                        </label>
+                        <label>Timing
+                            <select name="Form.Timing">
+                                <option value="Now">Now (prorated)</option>
+                                <option value="Renewal">At renewal</option>
+                            </select>
+                        </label>
+                        <button type="submit" class="btn btn-secondary">Preview</button>
+                    </form>
+                    <form method="post" @formname="@($"change-{sub.Id}")" @onsubmit="@(() => Change(sub))" data-enhance>
+                        <AntiforgeryToken />
+                        <input type="hidden" name="Form.SubscriptionId" value="@sub.Id" />
+                        <input type="hidden" name="Form.Target" value="@OtherPlan(sub.ProductHandle)" />
+                        <select name="Form.Timing">
+                            <option value="Now">Now (prorated)</option>
+                            <option value="Renewal">At renewal</option>
+                        </select>
+                        <button type="submit" class="btn btn-primary">Change plan</button>
+                    </form>
+                </div>
+
+                @* UC2 — usage (note: currently limited by the Maxio SDK; see project notes) *@
+                <div class="usage-panel">
+                    <form method="post" @formname="@($"usage-{sub.Id}")" @onsubmit="@(() => RecordUsage(sub.Id))" data-enhance>
+                        <AntiforgeryToken />
+                        <input type="hidden" name="Form.SubscriptionId" value="@sub.Id" />
+                        <label>Report API-call usage
+                            <input type="number" name="Form.Quantity" value="1" min="1" />
+                        </label>
+                        <button type="submit" class="btn btn-secondary">Record usage</button>
+                    </form>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private SubscriptionDto[]? subscriptions;
+    private string? message;
+
+    [SupplyParameterFromForm]
+    public ActionModel? Form { get; set; }
+
+    private static readonly (string Label, LifecycleAction Action, bool Eop)[] LifecycleButtons =
+    [
+        ("Pause", LifecycleAction.Pause, false),
+        ("Resume", LifecycleAction.Resume, false),
+        ("Cancel now", LifecycleAction.Cancel, false),
+        ("Cancel at period end", LifecycleAction.Cancel, true),
+        ("Reactivate", LifecycleAction.Reactivate, false),
+    ];
+
+    protected override async Task OnInitializedAsync() => await Reload();
+
+    private async Task Reload() => subscriptions = await SubscriptionsService.GetMine();
+
+    private string OtherPlan(string current) => current == "eshop-pro" ? "basic-plan" : "eshop-pro";
+
+    private async Task DoLifecycle(long id, LifecycleAction action, bool eop)
+    {
+        var (success, result, error) = await SubscriptionsService.Lifecycle(id, action, eop, null);
+        message = success && result is not null
+            ? $"{action}: {result.OldState} → {result.NewState}{(result.EffectiveAt is { } e ? $" (effective {e:yyyy-MM-dd})" : "")}"
+            : error;
+        await Reload();
+    }
+
+    private async Task Preview(SubscriptionDto sub)
+    {
+        try
+        {
+            var preview = await SubscriptionsService.PreviewPlanChange(Form!.SubscriptionId, Form.Target!, Form.Timing);
+            message = preview is null
+                ? "Could not preview."
+                : $"Preview {preview.CurrentProductHandle} → {preview.TargetProductHandle} ({preview.Timing}): {preview.FormattedProration}";
+        }
+        catch (Exception ex)
+        {
+            message = $"Preview failed: {ex.Message}";
+        }
+        await Reload();
+    }
+
+    private async Task Change(SubscriptionDto sub)
+    {
+        var (success, result, error) = await SubscriptionsService.ChangePlan(Form!.SubscriptionId, Form.Target!, Form.Timing, null);
+        message = success && result is not null
+            ? $"Plan changed {result.OldProductHandle} → {result.NewProductHandle} ({result.Timing})"
+            : error;
+        await Reload();
+    }
+
+    private async Task RecordUsage(long id)
+    {
+        var (success, result, error) = await SubscriptionsService.RecordUsage(id, Form!.Quantity, "WebApp usage report");
+        message = success && result is not null
+            ? $"{result.Message} Period-to-date: {result.PeriodToDateTotal}."
+            : $"Usage could not be recorded: {error}";
+        await Reload();
+    }
+
+    public class ActionModel
+    {
+        public long SubscriptionId { get; set; }
+        public string? Target { get; set; }
+        public PlanChangeTiming Timing { get; set; }
+        public int Quantity { get; set; } = 1;
+    }
+}

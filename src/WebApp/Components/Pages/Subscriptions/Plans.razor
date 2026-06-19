@@ -1,0 +1,73 @@
+@page "/subscriptions/plans"
+@attribute [StreamRendering]
+@using Microsoft.AspNetCore.Components.Authorization
+@inject SubscriptionsService SubscriptionsService
+@inject NavigationManager Nav
+
+<PageTitle>Subscription plans | AdventureWorks</PageTitle>
+<SectionContent SectionName="page-header-title">Subscription plans</SectionContent>
+<SectionContent SectionName="page-header-subtitle">Subscribe to a recurring plan</SectionContent>
+
+<div class="plans">
+    @if (plans is null)
+    {
+        <p>Loading plans...</p>
+    }
+    else if (plans.Length == 0)
+    {
+        <p>No plans are currently available.</p>
+    }
+    else
+    {
+        @if (!string.IsNullOrEmpty(message))
+        {
+            <p class="subscribe-message">@message</p>
+        }
+        <div class="plans-grid">
+            @foreach (var plan in plans)
+            {
+                <div class="plan-card">
+                    <h2>@plan.Name</h2>
+                    <p class="plan-price">@plan.FormattedPrice <span class="plan-interval">/ @plan.Interval</span></p>
+                    <p class="plan-handle">@plan.Handle</p>
+                    <AuthorizeView>
+                        <Authorized>
+                            <form method="post" @formname="@($"subscribe-{plan.Handle}")" @onsubmit="@(() => Subscribe(plan.Handle))" data-enhance>
+                                <AntiforgeryToken />
+                                <button type="submit" class="btn btn-primary">Subscribe</button>
+                            </form>
+                        </Authorized>
+                        <NotAuthorized>
+                            <a class="btn btn-primary" href="@LogInUrl">Log in to subscribe</a>
+                        </NotAuthorized>
+                    </AuthorizeView>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private PlanDto[]? plans;
+    private string? message;
+
+    private string LogInUrl => $"user/login?returnUrl={Uri.EscapeDataString("subscriptions/plans")}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        plans = await SubscriptionsService.GetPlans();
+    }
+
+    private async Task Subscribe(string handle)
+    {
+        var (success, subscription, error) = await SubscriptionsService.Subscribe(handle, null);
+        if (success && subscription is not null)
+        {
+            Nav.NavigateTo("subscriptions/mine");
+        }
+        else
+        {
+            message = error ?? "Could not create the subscription.";
+        }
+    }
+}

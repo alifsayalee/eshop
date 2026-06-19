@@ -93,5 +93,7 @@
     <PackageVersion Include="Scalar.AspNetCore" Version="2.8.6" />
     <!-- Before license change -->
     <PackageVersion Include="MediatR" Version="13.0.0" />
+    <!-- Maxio Advanced Billing SDK (APIMatic-generated) -->
+    <PackageVersion Include="AsadAli.AdvancedBilling.Sdk" Version="1.0.0" />
   </ItemGroup>
 </Project>
